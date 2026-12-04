@@ -37,3 +37,10 @@ class AnalysisTest extends munit.FunSuite:
   test("broken JSON becomes BadJson, not a crash") {
     assert(Api.parse(Zone.CZ, "not json").isLeft)
   }
+
+  test("rate limit and server errors are retried, bad data is not") {
+    assert(Api.isRetryable(FetchError.Http(Zone.CZ, 429)))
+    assert(Api.isRetryable(FetchError.Http(Zone.CZ, 503)))
+    assert(!Api.isRetryable(FetchError.Http(Zone.CZ, 404)))
+    assert(!Api.isRetryable(FetchError.NoData(Zone.CZ)))
+  }

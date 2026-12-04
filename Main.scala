@@ -11,7 +11,7 @@ object Main extends IOApp.Simple:
     for
       start   <- IO.monotonic
       // parTraverse = fetch all zones at the same time, not one after another
-      results <- zones.parTraverse(z => Api.fetch(z).map(r => z -> r.map(Analysis.summarize)))
+      results <- zones.parTraverse(z => Api.fetchWithRetry(z).map(r => z -> r.map(Analysis.summarize)))
       end     <- IO.monotonic
       _       <- results.traverse_((z, r) => IO.println(Report.zone(z, r) + "\n"))
       avgs     = results.collect { case (z, Right(s)) => z -> s.avg }
