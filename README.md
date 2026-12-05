@@ -12,6 +12,8 @@ For Czechia, Germany/Luxembourg, Austria and Poland:
 - **Cheapest 3-hour window**, e.g. the best time to charge a battery or run a flexible load
 - **Negative-price slots**, a signal of renewable oversupply
 - **Cross-zone spread**: the price gap between the most expensive and the cheapest zone
+- **Battery trading simulator**: the most profitable charge/discharge plan for a 1 MWh / 0.5 MW battery, including round-trip losses and wear cost, plus the best zone to run it in
+- **Hourly price chart** in the terminal, with the battery's charge/sell decisions next to each hour
 
 ## Example output
 
@@ -41,7 +43,8 @@ Fetched 4 zones in parallel in 738 ms
 | `Model.scala` | Domain types as ADTs: `Zone`, `PricePoint`, `Stats`, `FetchError` |
 | `Api.scala` | HTTP + JSON parsing, retry with exponential backoff |
 | `Analysis.scala` | Pure functions: averages (`foldLeft`), sliding-window search, summary |
-| `Report.scala` | Formatting for the terminal |
+| `Battery.scala` | Battery model and optimizer (dynamic programming over state of charge) |
+| `Report.scala` | Formatting for the terminal, including the hourly bar chart |
 | `Main.scala` | Cats Effect app: fetches all zones concurrently with `parTraverse` |
 
 Principles:
@@ -50,6 +53,7 @@ Principles:
 - **Retries only when they make sense.** Rate limits (429), server errors (5xx) and network failures are retried with backoff (1s, 2s). Bad data is not.
 - **Pure core, effects at the edges.** `Analysis` has no I/O, so it's easy to test. Side effects live in `IO`.
 - **Concurrency.** Zones are fetched in parallel on Cats Effect fibers (`parTraverse`), with blocking HTTP calls moved to the blocking pool (`IO.blocking`).
+- **Optimization, not guesswork.** The battery plan is found with dynamic programming: for every 15-minute slot and every state of charge, keep the most profitable way to get there. The battery starts and ends empty, and a wear cost per MWh stops it from trading on tiny price wiggles.
 - **Resolution-agnostic.** The window search measures the slot length from the data, so it works for both 15-minute and hourly prices.
 
 ## Run it
@@ -69,4 +73,5 @@ Scala 3 · Cats Effect 3 · sttp client 4 · upickle · munit · Java 21 LTS
 
 - Add more zones and historical date ranges
 - Stream data into a database (PostgreSQL / TimescaleDB)
-- Simple battery arbitrage simulation: charge in the cheapest window, discharge in the most expensive
+- Monte Carlo permutation test: check whether a fixed daily charge/discharge schedule beats shuffled prices, i.e. whether the daily price pattern is real or noise
+- HTML report with interactive charts
