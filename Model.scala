@@ -25,6 +25,9 @@ final case class Stats(
     cheapestWindow: Option[Window]
 )
 
+// Everything we calculate for one zone
+final case class ZoneResult(stats: Stats, battery: Option[BatteryPlan])
+
 // Everything that can go wrong, as data instead of exceptions (also an ADT)
 enum FetchError:
   case Network(zone: Zone, details: String)
