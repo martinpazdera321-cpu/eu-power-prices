@@ -11,7 +11,7 @@ object Backtest:
 
   // ---- Backtest: replay the last days through FORECAST -> STRATEGY -> EVALUATE ----
 
-  val PerfectWeather = "fundamental, perfect weather"
+  val PerfectWeather = Method.PerfectWeather
 
   // How close the weather model's megawatts were to reality, over the backtest days
   final case class WeatherAccuracy(zone: Zone, hours: Int, avgLoad: Double, load: Double, solar: Double, wind: Double, residual: Double)
@@ -39,7 +39,11 @@ object Backtest:
     val learByDay: Map[LocalDate, Map[Zone, Option[List[PricePoint]]]] = parallel(days) { d =>
       val ok = hourly(d).collect { case (z, Right(h)) => z -> h }
       val exo = Lear.forecastExo(ok)
-      d -> Pipeline.zones.map(z => z -> Option.when(ok.size == Pipeline.zones.size)(()).flatMap(_ => learModels(z).forecast(d, exo.getOrElse(z, Map.empty)).toOption)).toMap
+      // LEAR reads the regional residual load, so it needs every zone's weather forecast
+      val complete = ok.size == Pipeline.zones.size
+      d -> Pipeline.zones.map { z =>
+        z -> Option.when(complete)(learModels(z).forecast(d, exo.getOrElse(z, Map.empty)).toOption).flatten
+      }.toMap
     }.toMap
 
     val scores = Pipeline.zones.flatMap { zone =>
@@ -49,13 +53,22 @@ object Backtest:
         Pipeline.realPrices(zone, d, history).map { real =>
           val naive = Forecast.naive(zone, d, history).toOption
           val fromWeather = Pipeline.viaDriver(zone, d, drivers(zone), predicted(d), history, s.trainDays).toOption
-          val perfect = (drivers(zone), perfectLoad).tupled.flatMap((dr, rl) => Forecast.fundamental(zone, d, dr, history, rl, s.trainDays).toOption)
+          val perfect = (drivers(zone), perfectLoad).tupled.flatMap { (driver, realLoad) =>
+            Forecast.fundamental(zone, d, driver, history, realLoad, s.trainDays).toOption
+          }
           val lear = learByDay(d)(zone)
-          val forecasts = List(Forecast.Naive -> naive, Forecast.FromWeather -> fromWeather, Lear.Name -> lear, PerfectWeather -> perfect).collect { case (m, Some(f)) => m -> f }
+          val forecasts = List(
+            Forecast.Naive       -> naive,
+            Forecast.FromWeather -> fromWeather,
+            Lear.Name            -> lear,
+            PerfectWeather       -> perfect
+          ).collect { case (method, Some(f)) => method -> f }
           (d, real.map(p => p.time -> p.eurPerMwh).toMap, forecasts)
         }
       }
-      val base = replay.flatMap((d, prices, forecasts) => forecasts.flatMap((m, f) => TrackRecord.scoreDay(zone, m, d, f, prices, s.battery)))
+      val base = replay.flatMap { (d, prices, forecasts) =>
+        forecasts.flatMap((method, f) => TrackRecord.scoreDay(zone, method, d, f, prices, s.battery))
+      }
       // Pass 2: the mix, weighted only by the track record of days before the one it forecasts
       val mixed = replay.flatMap { (d, prices, forecasts) =>
         Combine.mix(forecasts.toMap.filter((m, _) => Combine.Inputs.contains(m)), Combine.weights(base, zone, d)).toOption

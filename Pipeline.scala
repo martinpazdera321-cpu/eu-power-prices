@@ -23,17 +23,17 @@ final case class Settings(
 final case class Outlook(
     zone: Zone,
     day: LocalDate,
-    forecasts: List[(String, Either[String, List[PricePoint]])],
+    forecasts: List[(Method, Either[String, List[PricePoint]])],
     actual: Option[List[PricePoint]],
     scores: List[DayScore],
-    ranking: List[(String, Double)] = Nil, // methods by recent backtest capture, best first (for display)
-    followed: Option[(String, String)] = None // the method the battery follows, and why (Pipeline.choose)
+    ranking: List[(Method, Double)] = Nil, // methods by recent backtest capture, best first (for display)
+    followed: Option[Choice] = None // the method the battery follows, and why (Pipeline.choose)
 ):
   // The forecast the battery plans on: the chosen method if it's available today; otherwise
   // the best-ranked available one; without either, the last available of naive -> weather -> official.
-  def best: Option[(String, List[PricePoint])] =
+  def best: Option[(Method, List[PricePoint])] =
     val available = forecasts.collect { case (m, Right(p)) => m -> p }.toMap
-    followed.map(_._1).filter(available.contains).map(m => m -> available(m))
+    followed.map(_.method).filter(available.contains).map(m => m -> available(m))
       .orElse(ranking.map(_._1).collectFirst { case m if available.contains(m) => m -> available(m) })
       .orElse(forecasts.reverse.collectFirst { case (m, Right(p)) => m -> p })
 
@@ -82,17 +82,22 @@ object Pipeline:
             lear = learForecasts(history, hourly, tomorrow)
             _        <- step(4, s"Forecast: ranking methods on the last $RankDays days, then forecasting $tomorrow")
             // Minutes of number crunching: on a blocking thread, so the daemon's timers stay on time
-            recent   <- IO.blocking(backtest(history, weather.collect { case (z, Right(r)) => z -> r }.toMap, today, s.copy(testDays = RankDays)))
+            weatherOk = weather.collect { case (z, Right(rows)) => z -> rows }.toMap
+            recent   <- IO.blocking(backtest(history, weatherOk, today, s.copy(testDays = RankDays)))
             ranking   = rank(recent.scores)
             _        <- step(5, "Strategy: battery plans on each zone's best method")
-            outlooks  = zones.map(z => outlook(z, tomorrow, today, history, official.toMap, fromWeather, s, Combine.weights(recent.scores, z, tomorrow), lear(z))
-                          .copy(ranking = ranking.getOrElse(z, Nil), followed = choose(recent.scores, z)))
+            outlooks  = zones.map { z =>
+                          val weights = Combine.weights(recent.scores, z, tomorrow)
+                          outlook(z, tomorrow, today, history, official.toMap, fromWeather, s, weights, lear(z))
+                            .copy(ranking = ranking.getOrElse(z, Nil), followed = choose(recent.scores, z))
+                        }
             _        <- step(6, "Evaluate: logging forecasts, scoring the track record")
             logged   <- logForecasts(now, tomorrow, outlooks, s.record)
             log      <- s.record.load
             scores    = log.toOption.toList.flatMap(TrackRecord.scoreLog(_, history, s.battery))
             signals  <- MarketSignals.load(s.marketDir)
-            text      = Report.daily(now, ingest, published, outlooks, logged, TrackRecord.summarize(scores), log.left.toOption, s.battery) +
+            summary   = TrackRecord.summarize(scores)
+            text      = Report.daily(now, ingest, published, outlooks, logged, summary, log.left.toOption, s.battery) +
                           "\n\n" + Report.ingestNotes(weatherIn, market) + "\n\n" + Report.market(signals) +
                           s"\n\nLast $RankDays days. " + Significance.report(Significance.all(recent.scores))
             _        <- step(7, s"Report: ${s.reportsDir.resolve(s"$today.txt")}")
@@ -132,7 +137,7 @@ object Pipeline:
       official: Map[Zone, Either[String, Map[Instant, Double]]],
       weather: Map[Zone, Either[String, Map[Instant, Double]]],
       s: Settings,
-      mixWeights: Map[String, Double] = Map.empty, // from the recent track record; empty = equal weights
+      mixWeights: Map[Method, Double] = Map.empty, // from the recent track record; empty = equal weights
       lear: Either[String, List[PricePoint]] = Left("not computed")
   ): Outlook =
     val driver = ZoneModel.analyse(zone, history, today, s.trainDays, s.testDays).map(_.driver)
@@ -197,7 +202,11 @@ object Pipeline:
   private def logForecasts(now: Instant, d: LocalDate, outlooks: List[Outlook], record: TrackRecord): IO[Either[String, Boolean]] =
     if !now.isBefore(TrackRecord.gateClosure(d)) then IO.pure(Right(false))
     else
-      val rows = outlooks.flatMap(o => o.forecasts.collect { case (m, Right(ps)) => ps.map(p => Logged(now, o.zone, m, p.time, p.eurPerMwh)) }.flatten)
+      val rows = for
+        o                        <- outlooks
+        case (method, Right(ps)) <- o.forecasts
+        p                        <- ps
+      yield Logged(now, o.zone, method, p.time, p.eurPerMwh)
       record.save(rows).map(_.map(_ => true))
 
   private def writeReport(dir: Path, d: LocalDate, text: String): IO[Unit] =

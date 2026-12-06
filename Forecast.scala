@@ -15,9 +15,9 @@ import scala.util.Try
 object Forecast:
   import Fundamentals.Market
 
-  val Naive = "naive"           // same prices as the day before
-  val FromWeather = "weather"   // merit-order curve x residual load predicted from weather
-  val Official = "official"     // merit-order curve x the TSOs' official forecasts
+  val Naive = Method.Naive               // same prices as the day before
+  val FromWeather = Method.FromWeather   // merit-order curve x residual load predicted from weather
+  val Official = Method.Official         // merit-order curve x the TSOs' official forecasts
 
   // Every 15-minute slot of a market day (92 or 100 on clock-change days)
   def slotsOf(d: LocalDate): List[Instant] =

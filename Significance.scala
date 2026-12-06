@@ -22,9 +22,9 @@ package power
 
 final case class Comparison(
     zone: Zone,
-    better: String,   // method A, claimed better
-    than: String,     // method B
-    measure: String,  // "profit" (€ per day) or "error" (€/MWh per slot)
+    better: Method,   // method A, claimed better
+    than: Method,     // method B
+    measure: Measure, // profit (€ per day) or price error (€/MWh per slot)
     days: Int,
     meanEdge: Double, // average daily advantage of A over B (positive = A better)
     stat: Double,     // Diebold-Mariano statistic (HLN-corrected)
@@ -35,7 +35,7 @@ final case class Comparison(
 object Significance:
 
   val Level = 0.05
-  val Measures = List("profit", "error")
+  val Measures: List[Measure] = List(Measure.Profit, Measure.Error)
 
   // Variance of the average that allows for correlation between nearby days
   // (Bartlett-weighted Newey-West long-run variance; never negative)
@@ -62,17 +62,17 @@ object Significance:
     }
 
   // Compare method a with method b in one zone on the days both have a score
-  def compare(scores: List[DayScore], zone: Zone, a: String, b: String, measure: String): Option[Comparison] =
-    def byDay(m: String) = scores.filter(s => s.zone == zone && s.method == m).map(s => s.day -> s).toMap
+  def compare(scores: List[DayScore], zone: Zone, a: Method, b: Method, measure: Measure): Option[Comparison] =
+    def byDay(m: Method) = scores.filter(s => s.zone == zone && s.method == m).map(s => s.day -> s).toMap
     val (sa, sb) = (byDay(a), byDay(b))
     val days = sa.keySet.intersect(sb.keySet).toList.sortBy(_.toEpochDay)
     val diffs = days.map { d =>
-      if measure == "profit" then sa(d).earned - sb(d).earned else sb(d).avgError - sa(d).avgError
+      if measure == Measure.Profit then sa(d).earned - sb(d).earned else sb(d).avgError - sa(d).avgError
     }
     dieboldMariano(diffs).map((stat, p) => Comparison(zone, a, b, measure, diffs.size, diffs.sum / diffs.size, stat, p))
 
   // The questions worth asking: does each real method beat naive, and does the mix beat its parts?
-  val Pairs: List[(String, String)] = List(
+  val Pairs: List[(Method, Method)] = List(
     Forecast.FromWeather -> Forecast.Naive,
     Combine.Mix -> Forecast.Naive,
     Combine.Mix -> Forecast.FromWeather,
@@ -98,7 +98,7 @@ object Significance:
     else
       val head = f"  ${"Zone"}%-6s ${"Comparison"}%-18s ${"Measure"}%-8s ${"Days"}%5s ${"Edge/day"}%10s ${"DM stat"}%8s ${"p-value"}%8s  Verdict"
       val rows = cs.map { c =>
-        val unit = if c.measure == "profit" then "€" else "€/MWh"
+        val unit = if c.measure == Measure.Profit then "€" else "€/MWh"
         f"  ${c.zone.code}%-6s ${s"${c.better} vs ${c.than}"}%-18s ${c.measure}%-8s ${c.days}%5d ${f"${c.meanEdge}%+.1f $unit"}%10s ${c.stat}%8.2f ${c.pValue}%8.3f  ${verdict(c)}"
       }
       ("Is the difference real? Diebold-Mariano test on the daily results (p < 0.05 = real, not luck):" :: head :: rows).mkString("\n") +

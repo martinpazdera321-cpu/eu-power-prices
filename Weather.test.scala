@@ -112,14 +112,14 @@ class RiskTest extends munit.FunSuite:
   }
 
   test("profit adds up, it does not compound") {
-    val r = Risk.stats(Zone.CZ, "x", series(10, 10, 10)).get
+    val r = Risk.stats(Zone.CZ, Method.Naive, series(10, 10, 10)).get
     assertEqualsDouble(r.totalEur, 30.0, 1e-9)
     assertEqualsDouble(r.perYearEur, 3650.0, 1e-9)
     assertEquals(r.sharpe, None) // no volatility: Sharpe undefined
   }
 
   test("Sharpe, losing days and worst day") {
-    val r = Risk.stats(Zone.CZ, "x", series(10, -2, 6)).get
+    val r = Risk.stats(Zone.CZ, Method.Naive, series(10, -2, 6)).get
     assertEquals(r.losingDays, 1)
     assertEqualsDouble(r.worstDayEur, -2.0, 1e-9)
     assertEqualsDouble(r.sharpe.get, (14.0 / 3 * 365) / (Risk.stdev(Seq(10, -2, 6)) * math.sqrt(365)), 1e-9)

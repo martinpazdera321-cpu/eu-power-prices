@@ -14,7 +14,7 @@ import java.time.LocalDate
 object LearTune:
 
   val Candidates: List[Lear.Smooth] =
-    List(Lear.Smooth.None, Lear.Smooth.Moving(3), Lear.Smooth.Moving(5), Lear.Smooth.Moving(9), Lear.Smooth.Moving(13), Lear.Smooth.Moving(17), Lear.Smooth.Moving(25), Lear.Smooth.Hourly)
+    Lear.Smooth.None :: List(3, 5, 9, 13, 17, 25).map(Lear.Smooth.Moving(_)) ::: List(Lear.Smooth.Hourly)
 
   final case class Row(zone: Zone, smooth: Lear.Smooth, days: Int, avgError: Double, earned: Double, possible: Double)
 
@@ -31,7 +31,7 @@ object LearTune:
         zones.flatMap { z =>
           (lear(z).raw(d, exo.getOrElse(z, Map.empty)).toOption, Pipeline.realPrices(z, d, history)).tupled.toList.flatMap { (f, actual) =>
             val prices = actual.map(p => p.time -> p.eurPerMwh).toMap
-            Candidates.flatMap(c => TrackRecord.scoreDay(z, c.label, d, Lear.smooth(f, c), prices, s.battery).map(c -> _))
+            Candidates.flatMap(c => TrackRecord.scoreDay(z, Method.Lear, d, Lear.smooth(f, c), prices, s.battery).map(c -> _))
           }
         }
       }

@@ -48,7 +48,8 @@ object Main extends IOApp:
         case Left(err)   => IO.println(s"ERROR $err").as(ExitCode.Error)
       }
     case "daemon" :: time =>
-      time.headOption.fold(Right(LocalTime.of(10, 30)))(t => Try(LocalTime.parse(t)).toEither.left.map(_ => s"Not a time (use HH:MM): $t")) match
+      def parseTime(t: String) = Try(LocalTime.parse(t)).toEither.left.map(_ => s"Not a time (use HH:MM): $t")
+      time.headOption.fold(Right(LocalTime.of(10, 30)))(parseTime) match
         case Right(at) => Pipeline.daemon(at, settings)
         case Left(msg) => IO.println(s"$msg\n\n$usage").as(ExitCode.Error)
     case "backtest" :: Nil => backtest
@@ -83,7 +84,10 @@ object Main extends IOApp:
       results <- zones.traverse(z => History.collect(z, from, to, store).map(z -> _))
       _       <- IO.println("Weather (forecasts as issued the day before):")
       weather <- zones.traverse(z => Weather.collect(z, from, to, weatherStore).map(z -> _))
-      _       <- weather.traverse_((z, r) => IO.println(s"  ${z.code}: " + r.fold(e => s"ERROR $e", n => s"$n hourly rows -> ${weatherStore.file(z)}")))
+      _       <- weather.traverse_ { (z, result) =>
+                   val line = result.fold(e => s"ERROR $e", n => s"$n hourly rows -> ${weatherStore.file(z)}")
+                   IO.println(s"  ${z.code}: $line")
+                 }
       market  <- MarketSignals.update(marketDir)
       _       <- IO.println(s"Market signals: $market -> $marketDir")
       stored  <- zones.traverse(z => store.load(z).map(z -> _))
@@ -126,10 +130,15 @@ object Main extends IOApp:
   // LEAR smoothing chosen on validation days before the 90-day backtest window
   def learTune: IO[ExitCode] =
     val (from, to) = (LocalDate.parse("2026-07-16"), LocalDate.parse("2026-09-06"))
-    (zones.traverse(z => store.load(z).map(z -> _)), zones.traverse(z => weatherStore.load(z).map(z -> _))).tupled.flatMap { (loaded, weather) =>
+    val loadPrices = zones.traverse(z => store.load(z).map(z -> _))
+    val loadWeather = zones.traverse(z => weatherStore.load(z).map(z -> _))
+    (loadPrices, loadWeather).tupled.flatMap { (loaded, weather) =>
       val history = loaded.collect { case (z, Right(x)) => z -> x }.toMap
       val rows = weather.collect { case (z, Right(r)) => z -> r }.toMap
-      IO.blocking(LearTune.run(history, rows, from, to, settings)).flatMap(r => IO.println(LearTune.report(r, from, to))).as(ExitCode.Success)
+      for
+        result <- IO.blocking(LearTune.run(history, rows, from, to, settings))
+        _      <- IO.println(LearTune.report(result, from, to))
+      yield ExitCode.Success
     }
 
   def model: IO[ExitCode] =

@@ -16,7 +16,7 @@ import java.time.LocalDate
 
 final case class RiskStats(
     zone: Zone,
-    method: String,
+    method: Method,
     days: Int,
     totalEur: Double,
     perYearEur: Double,       // average daily P&L x 365
@@ -44,7 +44,7 @@ object Risk:
     val peaks = cumulative.scanLeft(Double.NegativeInfinity)(math.max).tail
     cumulative.zip(peaks).map((c, p) => c - p).minOption.getOrElse(0.0)
 
-  def stats(zone: Zone, method: String, daily: Seq[(LocalDate, Double)]): Option[RiskStats] =
+  def stats(zone: Zone, method: Method, daily: Seq[(LocalDate, Double)]): Option[RiskStats] =
     val pnl = daily.sortBy(_._1.toEpochDay).map(_._2)
     Option.when(pnl.nonEmpty) {
       val perYear = pnl.sum / pnl.size * DaysPerYear

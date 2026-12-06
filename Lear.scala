@@ -29,7 +29,7 @@ import java.time.temporal.ChronoUnit.HOURS
 object Lear:
   import Fundamentals.{Market, mean, median}
 
-  val Name = "lear"
+  val Name = Method.Lear
   val Windows: List[Int] = List(56, 182, 364)
   val PathLength = 30          // penalties tried, from "nothing in" to almost plain least squares
   val MinShare = 0.8           // a window needs at least 80% of its days usable
@@ -109,7 +109,13 @@ object Lear:
 
   // Inputs for slot t of day d, or None if anything is missing.
   // `prices` holds every known price; `exo` holds the fundamentals to use for day d.
-  def features(t: Instant, d: LocalDate, prices: Map[Instant, Double], exo: Map[Instant, Exo], dayExo: Option[(Double, Double)]): Option[Array[Double]] =
+  def features(
+      t: Instant,
+      d: LocalDate,
+      prices: Map[Instant, Double],
+      exo: Map[Instant, Exo],
+      dayExo: Option[(Double, Double)]
+  ): Option[Array[Double]] =
     val local = t.atZone(Market)
     val lags = PriceLags.map(k => prices.get(local.minusDays(k).toInstant))
     val yesterday = d.minusDays(1)

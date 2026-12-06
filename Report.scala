@@ -132,14 +132,14 @@ object Report:
 
   def outlook(o: Outlook, battery: Battery): String =
     val forecasts = o.forecasts.map {
-      case (m, Right(ps)) => priceLine(m, ps)
+      case (m, Right(ps)) => priceLine(m.label, ps)
       case (m, Left(why)) => f"  $m%-13s n/a: $why"
     }
     val real = o.actual.fold("  real prices   not published yet")(ps => priceLine("real prices", ps) + "   (published)")
     val ranking =
       if o.ranking.isEmpty then Nil
       else List("  Recent track (backtest, battery capture): " + o.ranking.map((m, c) => f"$m ${c * 100}%.0f%%").mkString(", ")) ++
-        o.followed.map((m, why) => s"  The battery follows $m: $why").toList
+        o.followed.map(c => s"  The battery follows ${c.method}: ${c.reason}").toList
     val plan = o.best.flatMap((m, ps) => BatteryOptimizer.optimize(ps, battery).map(m -> _)).fold("  Battery: no forecast to plan on") { (m, p) =>
       f"  Battery plan on the $m forecast: ${planLine(p.blocks)} -> expected ${p.profitEur}%.2f €" +
         (if phases(p.blocks).exists(_._4) then "\n    (* = in parts, with short pauses inside the window)" else "")

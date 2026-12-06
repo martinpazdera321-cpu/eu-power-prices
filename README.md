@@ -281,6 +281,10 @@ Limits, stated plainly:
 | `Lear.scala` | LEAR: LASSO regression per quarter-hour, the research benchmark |
 | `LearTune.scala` | Chooses LEAR's smoothing on validation days the backtest never sees |
 | `SafeFile.scala` | Every save: atomic (temp file + swap), one writer at a time (file lock), temp files always cleaned |
+| `Method.scala` | The forecast methods and comparison measures as types: a misspelt method name is a compile error, not a silent mismatch |
+| `Selection.scala` | Which method the battery follows: ranking, "mix unless beaten for real", and the walk-forward judge of rules |
+| `Backtest.scala` | Replays past days as if each were tomorrow and scores every method at the real prices |
+| `Daemon.scala` | Runs the daily pipeline at a set time every day |
 | `Significance.scala` | Diebold-Mariano test: is one method really better, or was it luck? |
 | `Weather.scala` | Weather forecasts per country from Open-Meteo, stored in `data/weather/` |
 | `WeatherModel.scala` | Weather -> MW of demand, solar and wind, retrained daily |

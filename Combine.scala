@@ -19,13 +19,13 @@ import java.time.LocalDate
 object Combine:
   import Fundamentals.mean
 
-  val Mix = "mix"
-  val Inputs: List[String] = List(Forecast.Naive, Forecast.FromWeather, Lear.Name) // methods with a backtest record
+  val Mix = Method.Mix
+  val Inputs: List[Method] = List(Forecast.Naive, Forecast.FromWeather, Lear.Name) // methods with a backtest record
   val Window = 14   // days of track record behind the weights
   val MinDays = 3   // fewer days than this: equal weights
 
   // Weights per method for forecasting day `d` of `zone`, from scores of days before `d` only
-  def weights(scores: List[DayScore], zone: Zone, d: LocalDate, methods: List[String] = Inputs): Map[String, Double] =
+  def weights(scores: List[DayScore], zone: Zone, d: LocalDate, methods: List[Method] = Inputs): Map[Method, Double] =
     val from = d.minusDays(Window)
     val errors = methods.map { m =>
       m -> scores.filter(s => s.zone == zone && s.method == m && s.day.isBefore(d) && !s.day.isBefore(from)).map(_.avgError)
@@ -38,7 +38,7 @@ object Combine:
 
   // Weighted average of the forecasts that are available, slot by slot.
   // Needs at least two methods; weights are rescaled over the methods present.
-  def mix(forecasts: Map[String, List[PricePoint]], weights: Map[String, Double]): Either[String, List[PricePoint]] =
+  def mix(forecasts: Map[Method, List[PricePoint]], weights: Map[Method, Double]): Either[String, List[PricePoint]] =
     val used = forecasts.filter((m, _) => weights.get(m).exists(_ > 0))
     if used.size < 2 then
       Left(s"needs two forecasts to mix (${Inputs.mkString(" + ")}), has ${if used.isEmpty then "none" else used.keys.toList.sorted.mkString(", ")}")
@@ -49,5 +49,5 @@ object Combine:
       if !maps.values.forall(mp => times.forall(mp.contains)) then Left("the forecasts to mix cover different slots")
       else Right(times.map(t => PricePoint(t, maps.map((m, mp) => weights(m) / total * mp(t)).sum)))
 
-  def describe(w: Map[String, Double]): String =
+  def describe(w: Map[Method, Double]): String =
     w.toList.sortBy(-_._2).map((m, x) => f"$m ${x * 100}%.0f%%").mkString(", ")

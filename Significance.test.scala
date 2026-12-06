@@ -34,15 +34,15 @@ class SignificanceTest extends munit.FunSuite:
   }
 
   val d0 = LocalDate.parse("2026-11-01")
-  def score(m: String, i: Int, earned: Double, error: Double) = DayScore(Zone.CZ, m, d0.plusDays(i), error, earned, 100)
+  def score(m: Method, i: Int, earned: Double, error: Double) = DayScore(Zone.CZ, m, d0.plusDays(i), error, earned, 100)
 
   test("compare pairs days and gives the edge the right sign") {
     val scores = (0 until 20).toList.flatMap(i => List(
       score(Forecast.FromWeather, i, 60 + (i % 3), 20),
       score(Forecast.Naive, i, 50, 30 + (i % 4))
     )) :+ score(Forecast.Naive, 25, 0, 0) // a day only naive has: ignored
-    val profit = compare(scores, Zone.CZ, Forecast.FromWeather, Forecast.Naive, "profit").get
-    val error = compare(scores, Zone.CZ, Forecast.FromWeather, Forecast.Naive, "error").get
+    val profit = compare(scores, Zone.CZ, Forecast.FromWeather, Forecast.Naive, Measure.Profit).get
+    val error = compare(scores, Zone.CZ, Forecast.FromWeather, Forecast.Naive, Measure.Error).get
     assertEquals(profit.days, 20)
     assert(profit.meanEdge > 0 && profit.significant)
     assert(error.meanEdge > 0 && error.significant) // weather's error is smaller: positive edge
@@ -52,7 +52,7 @@ class CombineTest extends munit.FunSuite:
 
   val d = LocalDate.parse("2026-11-20")
   val Two = List(Forecast.Naive, Forecast.FromWeather)
-  def score(m: String, daysBefore: Int, error: Double) = DayScore(Zone.CZ, m, d.minusDays(daysBefore), error, 0, 0)
+  def score(m: Method, daysBefore: Int, error: Double) = DayScore(Zone.CZ, m, d.minusDays(daysBefore), error, 0, 0)
 
   test("weights: twice as accurate counts four times as much") {
     val scores = (1 to 5).toList.flatMap(i => List(score(Forecast.Naive, i, 20), score(Forecast.FromWeather, i, 10)))
@@ -88,20 +88,20 @@ class CombineTest extends munit.FunSuite:
 class ChooseTest extends munit.FunSuite:
 
   val d0 = LocalDate.parse("2026-11-01")
-  def day(m: String, i: Int, earned: Double) = DayScore(Zone.CZ, m, d0.plusDays(i), 10, earned, 100)
+  def day(m: Method, i: Int, earned: Double) = DayScore(Zone.CZ, m, d0.plusDays(i), 10, earned, 100)
 
   test("the battery stays on the mix when a rival is only luckily ahead") {
     // lear ahead on average, but by noise: +1 € on average with ±30 € swings
     val scores = (0 until 30).toList.flatMap(i => List(day(Combine.Mix, i, 50), day(Lear.Name, i, 51 + (if i % 2 == 0 then 30 else -30))))
-    assertEquals(Pipeline.choose(scores, Zone.CZ).map(_._1), Some(Combine.Mix))
+    assertEquals(Pipeline.choose(scores, Zone.CZ).map(_.method), Some(Combine.Mix))
     assertEquals(Pipeline.rank(scores)(Zone.CZ).head._1, Lear.Name) // the old rule would have switched
   }
 
   test("the battery switches when a rival beats the mix for real") {
     val scores = (0 until 30).toList.flatMap(i => List(day(Combine.Mix, i, 50), day(Lear.Name, i, 60 + (i % 3))))
     val chosen = Pipeline.choose(scores, Zone.CZ)
-    assertEquals(chosen.map(_._1), Some(Lear.Name))
-    assert(chosen.exists(_._2.contains("for real")))
+    assertEquals(chosen.map(_.method), Some(Lear.Name))
+    assert(chosen.exists(_.reason.contains("for real")))
   }
 
   test("no mix scores: no choice, the ranking decides") {

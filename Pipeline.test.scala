@@ -50,10 +50,10 @@ class PipelineTest extends munit.FunSuite:
   test("perfect forecast captures 100%, a shifted one the same (shape matters, not level)") {
     val real = dayPrices(d)
     val actual = real.map(p => p.time -> p.eurPerMwh).toMap
-    val exact = TrackRecord.scoreDay(Zone.CZ, "x", d, real, actual, battery).get
+    val exact = TrackRecord.scoreDay(Zone.CZ, Method.Naive, d, real, actual, battery).get
     assertEqualsDouble(exact.earned, exact.possible, 1e-9)
     assertEqualsDouble(exact.avgError, 0.0, 1e-9)
-    val shifted = TrackRecord.scoreDay(Zone.CZ, "x", d, dayPrices(d, shift = 100), actual, battery).get
+    val shifted = TrackRecord.scoreDay(Zone.CZ, Method.Naive, d, dayPrices(d, shift = 100), actual, battery).get
     assertEqualsDouble(shifted.avgError, 100.0, 1e-9)
     assertEqualsDouble(shifted.earned, exact.possible, 1e-9)
   }
@@ -64,14 +64,14 @@ class PipelineTest extends munit.FunSuite:
     val slots = Forecast.slotsOf(d)
     val real = slots.zipWithIndex.map((t, i) => PricePoint(t, if i < 48 then 250.0 else 50.0))
     val wrong = slots.zipWithIndex.map((t, i) => PricePoint(t, if i < 48 then 50.0 else 250.0))
-    val score = TrackRecord.scoreDay(Zone.CZ, "x", d, wrong, real.map(p => p.time -> p.eurPerMwh).toMap, battery).get
+    val score = TrackRecord.scoreDay(Zone.CZ, Method.Naive, d, wrong, real.map(p => p.time -> p.eurPerMwh).toMap, battery).get
     assert(score.earned < 0, score.toString)
   }
 
   test("no score until every real price of the day is known") {
     val real = dayPrices(d)
     val partial = real.take(50).map(p => p.time -> p.eurPerMwh).toMap
-    assertEquals(TrackRecord.scoreDay(Zone.CZ, "x", d, real, partial, battery), None)
+    assertEquals(TrackRecord.scoreDay(Zone.CZ, Method.Naive, d, real, partial, battery), None)
   }
 
   test("auction deadline is 12:00 Prague time the day before") {
@@ -80,12 +80,12 @@ class PipelineTest extends munit.FunSuite:
 
   test("forecast log: CSV round trip, newer forecast for the same slot wins") {
     val t = Instant.parse("2026-12-06T00:00:00Z")
-    val old = Logged(Instant.parse("2026-12-05T08:00:00Z"), Zone.CZ, "naive", t, 100.0)
+    val old = Logged(Instant.parse("2026-12-05T08:00:00Z"), Zone.CZ, Method.Naive, t, 100.0)
     val newer = old.copy(madeAt = Instant.parse("2026-12-05T10:00:00Z"), price = 110.5)
-    val other = old.copy(method = "fundamental")
+    val other = old.copy(method = Method.FromWeather)
     val merged = TrackRecord.merge(List(old, other), List(newer))
     assertEquals(merged.size, 2)
-    assertEquals(merged.find(_.method == "naive").get.price, 110.5)
+    assertEquals(merged.find(_.method == Method.Naive).get.price, 110.5)
     assertEquals(TrackRecord.fromCsv(TrackRecord.toCsv(merged)), Right(merged))
   }
 
@@ -93,9 +93,9 @@ class PipelineTest extends munit.FunSuite:
     val real = dayPrices(d)
     val history = Map(Zone.CZ -> real.map(p => Slot(p.time, Some(p.eurPerMwh), None, None, None, None, None)))
     val made = Instant.parse("2026-12-05T09:00:00Z")
-    val log = real.map(p => Logged(made, Zone.CZ, "naive", p.time, p.eurPerMwh + 10))
+    val log = real.map(p => Logged(made, Zone.CZ, Method.Naive, p.time, p.eurPerMwh + 10))
     val summary = TrackRecord.summarize(TrackRecord.scoreLog(log, history, battery))
-    assertEquals(summary.map(s => (s.zone, s.method, s.days)), List((Zone.CZ, "naive", 1)))
+    assertEquals(summary.map(s => (s.zone, s.method, s.days)), List((Zone.CZ, Method.Naive, 1)))
     assertEqualsDouble(summary.head.avgError, 10.0, 1e-9)
     assertEqualsDouble(summary.head.capture.get, 1.0, 1e-9)
   }
@@ -116,14 +116,14 @@ class PipelineTest extends munit.FunSuite:
 
   test("each zone plans on the method that earned most recently, if it's available today") {
     val p = Forecast.slotsOf(d).map(t => PricePoint(t, 1.0))
-    val o = Outlook(Zone.AT, d, List("naive" -> Right(p), "weather" -> Right(p), "official" -> Left("missing")), None, Nil,
-      ranking = List("official" -> 0.9, "naive" -> 0.63, "weather" -> 0.59))
-    assertEquals(o.best.map(_._1), Some("naive"))       // official ranked first but unavailable today
-    assertEquals(o.copy(ranking = Nil).best.map(_._1), Some("weather")) // no ranking: fixed order
+    val o = Outlook(Zone.AT, d, List(Method.Naive -> Right(p), Method.FromWeather -> Right(p), Method.Official -> Left("missing")), None, Nil,
+      ranking = List(Method.Official -> 0.9, Method.Naive -> 0.63, Method.FromWeather -> 0.59))
+    assertEquals(o.best.map(_._1), Some(Method.Naive))       // official ranked first but unavailable today
+    assertEquals(o.copy(ranking = Nil).best.map(_._1), Some(Method.FromWeather)) // no ranking: fixed order
   }
 
   test("ranking leaves out the perfect-weather ceiling") {
-    def sc(m: String, earned: Double) = DayScore(Zone.CZ, m, d, 0, earned, 100)
-    val r = Pipeline.rank(List(sc("naive", 60), sc("weather", 70), sc(Pipeline.PerfectWeather, 90)))
-    assertEquals(r(Zone.CZ).map(_._1), List("weather", "naive"))
+    def sc(m: Method, earned: Double) = DayScore(Zone.CZ, m, d, 0, earned, 100)
+    val r = Pipeline.rank(List(sc(Method.Naive, 60), sc(Method.FromWeather, 70), sc(Pipeline.PerfectWeather, 90)))
+    assertEquals(r(Zone.CZ).map(_._1), List(Method.FromWeather, Method.Naive))
   }

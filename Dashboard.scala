@@ -26,7 +26,7 @@ object Dashboard:
   final case class Panel(
       zone: Zone,
       outlook: Outlook,
-      plan: Option[(String, BatteryPlan)], // the method the battery follows, and its plan
+      plan: Option[(Method, BatteryPlan)], // the method the battery follows, and its plan
       scores: List[DayScore],              // backtest days for this zone
       merit: Option[Merit]
   )
@@ -34,7 +34,14 @@ object Dashboard:
   final case class Data(generated: Instant, day: LocalDate, panels: List[Panel])
 
   // Pure: collect what the page shows
-  def build(now: Instant, outlooks: List[Outlook], scores: List[DayScore], history: Map[Zone, List[Slot]], today: LocalDate, s: Settings): Data =
+  def build(
+      now: Instant,
+      outlooks: List[Outlook],
+      scores: List[DayScore],
+      history: Map[Zone, List[Slot]],
+      today: LocalDate,
+      s: Settings
+  ): Data =
     val panels = outlooks.map { o =>
       val plan = o.best.flatMap((m, ps) => BatteryOptimizer.optimize(ps, s.battery).map(m -> _))
       val merit = ZoneModel.analyse(o.zone, history, today, s.trainDays, s.testDays).flatMap { zm =>
@@ -55,7 +62,7 @@ object Dashboard:
   // ---- how each method looks, everywhere on the page ----
 
   // Colour follows the method (fixed slots), never its rank
-  def slot(method: String): Int = method match
+  def slot(method: Method): Int = method match
     case Forecast.Naive          => 1
     case Forecast.FromWeather    => 2
     case Forecast.Official       => 3
@@ -64,18 +71,18 @@ object Dashboard:
     case Lear.Name               => 6
     case _                       => 0 // real prices / perfect foresight: primary ink
 
-  def short(method: String): String = method match
+  def short(method: Method): String = method match
     case Pipeline.PerfectWeather => "perfect weather"
-    case other                   => other
+    case other                   => other.label
 
-  def describe(method: String): String = method match
+  def describe(method: Method): String = method match
     case Forecast.Naive          => "naive: yesterday's prices again"
     case Forecast.FromWeather    => "weather: merit-order curve x residual load from our weather model"
     case Forecast.Official       => "official: merit-order curve x the grid operators' forecasts"
     case Combine.Mix             => "mix: weighted average of naive, weather and lear (the more accurate lately, the more weight)"
     case Lear.Name               => "lear: LASSO regression per quarter-hour on past prices and weather-based fundamentals (the research benchmark)"
     case Pipeline.PerfectWeather => "perfect weather: the curve with the real residual load (the ceiling of this model)"
-    case other                   => other
+    case other                   => other.label
 
   private val clock = DateTimeFormatter.ofPattern("HH:mm")
   private val shortDay = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
@@ -102,10 +109,10 @@ object Dashboard:
     })
     val ticks = slots.indices.filter(i => slots(i).atZone(Market).getMinute == 0 && slots(i).atZone(Market).getHour % 3 == 0).toVector
     val chart = Charts.line(LineChart(s"fc-${p.zone.code}", slots.map(hhmm), ticks, series, "€/MWh", bands))
-    val missing = o.forecasts.collect { case (m, Left(why)) => s"<li><b>${esc(m)}</b> not available: ${esc(why)}</li>" }
+    val missing = o.forecasts.collect { case (m, Left(why)) => s"<li><b>${esc(m.label)}</b> not available: ${esc(why)}</li>" }
     val realNote = if o.actual.isEmpty then List("<li><b>real</b> prices: not published yet (the auction result comes out around 13:00)</li>") else Nil
     val planNote = p.plan.fold("<p class=\"note\">No battery plan: no forecast available.</p>") { (m, plan) =>
-      val why = o.followed.filter(_._1 == m).fold("best recent track record")(_._2)
+      val why = o.followed.filter(_.method == m).fold("best recent track record")(_.reason)
       s"""<p class="note">The battery follows <b>${esc(short(m))}</b> (${esc(why)}): expected <b>${money(plan.profitEur)}</b> for the day.</p>"""
     }
     val keys = series.map(s => color(s.slot) -> s.name) ++
@@ -124,13 +131,15 @@ object Dashboard:
     if p.scores.isEmpty then s"""<section class="card"><h3>${esc(p.zone.label)}</h3><p class="note">No backtest days yet.</p></section>"""
     else
       val days = p.scores.map(_.day).distinct.sortBy(_.toEpochDay).toVector
-      val methods = List(Forecast.Naive, Forecast.FromWeather, Combine.Mix, Forecast.Official, Pipeline.PerfectWeather).filter(m => p.scores.exists(_.method == m))
+      val shown = List(Forecast.Naive, Forecast.FromWeather, Lear.Name, Combine.Mix, Forecast.Official, Pipeline.PerfectWeather)
+      val methods = shown.filter(m => p.scores.exists(_.method == m))
       def cumulative(byDay: Map[LocalDate, Double]): Vector[Option[Double]] =
         days.scanLeft((0.0, Option.empty[Double])) { case ((acc, _), d) =>
           byDay.get(d).fold((acc, None))(v => (acc + v, Some(acc + v)))
         }.tail.map(_._2)
       val possible = p.scores.groupBy(_.day).view.mapValues(_.head.possible).toMap
-      val series = methods.map(m => Series(short(m), slot(m), cumulative(p.scores.filter(_.method == m).map(s => s.day -> s.earned).toMap))) :+
+      def earnedByDay(m: Method) = p.scores.filter(_.method == m).map(s => s.day -> s.earned).toMap
+      val series = methods.map(m => Series(short(m), slot(m), cumulative(earnedByDay(m)))) :+
         Series("perfect foresight", 0, cumulative(possible))
       // A label every week, counted back from the last day so the newest date is always shown
       val ticks = days.indices.reverse.filter(i => (days.size - 1 - i) % 7 == 0).reverse.toVector
@@ -165,10 +174,10 @@ object Dashboard:
     val cs = Significance.all(p.scores).filter(_.zone == p.zone)
     if cs.isEmpty then "" else
       val rows = cs.map { c =>
-        val unit = if c.measure == "profit" then "€/day" else "€/MWh"
+        val unit = if c.measure == Measure.Profit then "€/day" else "€/MWh"
         val edge = (if c.meanEdge < 0 then "−" else "+") + num(math.abs(c.meanEdge)) + " " + unit
         val mark = if c.significant then "✓ real" else "could be luck"
-        s"<tr><td>${esc(c.better)} vs ${esc(c.than)}</td><td>${esc(if c.measure == "profit" then "battery profit" else "price error")}</td>" +
+        s"<tr><td>${esc(c.better.label)} vs ${esc(c.than.label)}</td><td>${esc(if c.measure == Measure.Profit then "battery profit" else "price error")}</td>" +
           s"<td>$edge</td><td>${String.format(Locale.ROOT, "%.3f", c.pValue)}</td><td>${esc(if c.significant && c.meanEdge < 0 then s"✓ real: ${c.than} better" else mark)}</td></tr>"
       }.mkString
       s"""<h4>Is the edge real?</h4>
@@ -276,8 +285,11 @@ object Dashboard:
               zones.map(z => z -> Left("not downloaded (the dashboard command works offline; the daily run fetches it)")).toMap
             val bt = Pipeline.backtest(history, rows, today, s.copy(testDays = Pipeline.RankDays))
             val ranking = Pipeline.rank(bt.scores)
-            val outlooks = zones.map(z => Pipeline.outlook(z, tomorrow, today, history, official, fromWeather, s, Combine.weights(bt.scores, z, tomorrow), lear(z))
-              .copy(ranking = ranking.getOrElse(z, Nil), followed = Pipeline.choose(bt.scores, z)))
+            val outlooks = zones.map { z =>
+              val weights = Combine.weights(bt.scores, z, tomorrow)
+              Pipeline.outlook(z, tomorrow, today, history, official, fromWeather, s, weights, lear(z))
+                .copy(ranking = ranking.getOrElse(z, Nil), followed = Pipeline.choose(bt.scores, z))
+            }
             html(build(now, outlooks, bt.scores, history, today, s))
           }.flatMap(page => write(s.reportsDir, page).map(Right(_)))
     yield result

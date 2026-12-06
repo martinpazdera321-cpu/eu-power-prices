@@ -12,12 +12,12 @@ import scala.util.Try
 // to "does it work?".
 
 // One forecast price for one slot, as it was logged
-final case class Logged(madeAt: Instant, zone: Zone, method: String, time: Instant, price: Double)
+final case class Logged(madeAt: Instant, zone: Zone, method: Method, time: Instant, price: Double)
 
 // How one forecast did on one day
 final case class DayScore(
     zone: Zone,
-    method: String,
+    method: Method,
     day: LocalDate,
     avgError: Double, // EUR/MWh, average over the day's slots
     earned: Double,   // battery plan made on the forecast, paid at the real prices
@@ -25,7 +25,7 @@ final case class DayScore(
 )
 
 // Many days added up
-final case class ScoreSummary(zone: Zone, method: String, days: Int, avgError: Double, earned: Double, possible: Double):
+final case class ScoreSummary(zone: Zone, method: Method, days: Int, avgError: Double, earned: Double, possible: Double):
   // Share of the perfect-foresight profit the forecast actually captured
   def capture: Option[Double] = Option.when(possible > 0)(earned / possible)
 
@@ -68,7 +68,8 @@ object TrackRecord:
           Try {
             val f = line.split(",", -1)
             require(f.length == 5, s"expected 5 columns, found ${f.length}")
-            Logged(Instant.parse(f(0)), Zone.valueOf(f(1)), f(2), Instant.parse(f(3)), f(4).toDouble)
+            val method = Method.parse(f(2)).fold(e => throw IllegalArgumentException(e), identity)
+            Logged(Instant.parse(f(0)), Zone.valueOf(f(1)), method, Instant.parse(f(3)), f(4).toDouble)
           }.toEither.left.map(e => s"line ${i + 2}: ${e.getMessage}")
         }
 
@@ -78,7 +79,14 @@ object TrackRecord:
       .sortBy(l => (l.time.getEpochSecond, l.zone.ordinal, l.method))
 
   // Score one forecast day against the real prices. None until every slot's real price is known.
-  def scoreDay(zone: Zone, method: String, d: LocalDate, forecast: List[PricePoint], actual: Map[Instant, Double], battery: Battery): Option[DayScore] =
+  def scoreDay(
+      zone: Zone,
+      method: Method,
+      d: LocalDate,
+      forecast: List[PricePoint],
+      actual: Map[Instant, Double],
+      battery: Battery
+  ): Option[DayScore] =
     forecast.traverse(p => actual.get(p.time).map(PricePoint(p.time, _))).flatMap { real =>
       for
         plan <- BatteryOptimizer.optimize(forecast, battery)
