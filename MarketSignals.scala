@@ -75,7 +75,7 @@ object MarketSignals:
       _   <- gas.traverse_(g => write(dir, "gas_eu_monthly.csv", toCsv("month,usd_per_mmbtu", g.map(x => s"${x.month},${x.usdPerMmbtu}"))))
       _   <- cap.traverse_(c => write(dir, "installed_DE.csv", toCsv("month,source,gw", c.map(x => s"${x.month},${x.source},${x.gw}"))))
     yield List(gas.fold(e => if e.startsWith("off") then s"gas $e" else s"gas ERROR $e", g => s"gas ok (${g.size} months)"),
-               cap.fold(e => s"capacity ERROR $e", c => "capacity ok")).mkString(", ")
+               cap.fold(e => s"capacity ERROR $e", _ => "capacity ok")).mkString(", ")
 
   private def toCsv(header: String, lines: List[String]) = (header :: lines).mkString("", "\n", "\n")
 

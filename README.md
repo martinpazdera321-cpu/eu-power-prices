@@ -282,6 +282,7 @@ Limits, stated plainly:
 | `LearTune.scala` | Chooses LEAR's smoothing on validation days the backtest never sees |
 | `SafeFile.scala` | Every save: atomic (temp file + swap), one writer at a time (file lock), temp files always cleaned |
 | `Method.scala` | The forecast methods and comparison measures as types: a misspelt method name is a compile error, not a silent mismatch |
+| `Asset.scala`, `resources/` | The dashboard's CSS and JavaScript as real files, inlined so the page stays one offline file |
 | `Selection.scala` | Which method the battery follows: ranking, "mix unless beaten for real", and the walk-forward judge of rules |
 | `Backtest.scala` | Replays past days as if each were tomorrow and scores every method at the real prices |
 | `Daemon.scala` | Runs the daily pipeline at a set time every day |
@@ -318,6 +319,7 @@ scala run . -- daemon [HH:MM]                 # full pipeline every day (default
 scala run . -- backtest                       # strategy backtest, last 90 days
 scala run . -- dashboard                      # reports/dashboard.html from the saved data
 scala test .                                  # run the tests (munit)
+./check.sh                                    # warnings as errors + all tests (add --same-output after a refactor)
 ```
 
 ## Tech

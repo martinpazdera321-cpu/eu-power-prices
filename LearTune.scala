@@ -1,6 +1,5 @@
 package power
 
-import cats.effect.IO
 import cats.syntax.all.*
 
 import java.time.LocalDate

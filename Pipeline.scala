@@ -45,7 +45,7 @@ object Pipeline:
   export Backtest.*
   export Daemon.*
 
-  import Fundamentals.{Market, day}
+  import Fundamentals.day
 
   val zones: List[Zone] = Zone.values.toList
 

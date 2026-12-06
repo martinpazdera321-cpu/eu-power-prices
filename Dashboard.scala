@@ -295,73 +295,7 @@ object Dashboard:
     yield result
 
   // Colours: the validated reference palette, its own steps in dark mode (not an automatic flip)
-  val css: String =
-    """:root{--surface:#fff;--page:#f9f9f9;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.1);
-      |--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--charge:#c2c2c2;color-scheme:light dark}
-      |@media (prefers-color-scheme:dark){:root{--surface:#191919;--page:#0b0b0b;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;
-      |--border:rgba(255,255,255,.1);--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--charge:#5e5e5e}}
-      |*{box-sizing:border-box}
-      |body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-      |main{max-width:1360px;margin:0 auto;padding:28px 24px 64px}
-      |h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 4px}h3{font-size:15px;margin:0 0 8px}h4{font-size:13px;margin:14px 0 6px}
-      |small,.note,.lead{color:var(--ink2);font-weight:400}.lead{max-width:860px;margin:0 0 12px}.note{font-size:13px;margin:6px 0 0}
-      |ul.note{padding-left:18px}
-      |.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
-      |.card,.tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px}
-      |.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:20px}
-      |.tile .label{color:var(--ink2);font-size:13px}.tile .hero{font-size:30px;font-weight:600;margin:2px 0}.tile .sub{color:var(--ink2);font-size:12px}
-      |.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink2);margin-bottom:4px}
-      |.legend i,.methods i,#tip i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-      |.methods{list-style:none;padding:0;margin:0 0 14px;color:var(--ink2);font-size:13px;columns:2}
-      |svg{display:block;width:100%;height:auto;overflow:visible}
-      |svg text{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}svg text.direct{fill:var(--ink)}
-      |.grid line.grid,svg line.grid{stroke:var(--grid);stroke-width:1}svg line.axis{stroke:var(--axis);stroke-width:1}
-      |svg line.cross{stroke:var(--ink2);stroke-width:1}svg .dots circle{stroke:var(--surface);stroke-width:2}
-      |svg .cloud circle{fill:var(--s1);opacity:.28}
-      |svg rect.charge{fill:var(--charge)}svg rect.sell{fill:var(--ink)}
-      |svg text.charge-label{fill:var(--ink);font-size:10px}svg text.sell-label{fill:var(--surface);font-size:10px}
-      |details{margin-top:6px;font-size:12px;color:var(--ink2)}summary{cursor:pointer}
-      |.scroll{max-height:320px;overflow:auto}
-      |table{border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;width:100%}
-      |th,td{padding:3px 8px;text-align:right;border-bottom:1px solid var(--grid);white-space:nowrap}th:first-child,td:first-child{text-align:left}
-      |th{color:var(--ink2);font-weight:500;position:sticky;top:0;background:var(--surface)}
-      |.bars{display:grid;gap:6px}.bar{display:grid;grid-template-columns:120px 1fr 44px;align-items:center;gap:8px;font-size:12px}
-      |.bar .track{height:16px;background:var(--grid);border-radius:0 4px 4px 0}.bar .track span{display:block;height:100%;border-radius:0 4px 4px 0}
-      |.bar .val{text-align:right;font-variant-numeric:tabular-nums}
-      |#tip{position:fixed;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:8px;
-      |padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.15);z-index:10;max-width:320px}
-      |#tip table{width:auto;margin-top:4px}#tip td{border:0;padding:1px 0 1px 12px}#tip td:first-child{padding-left:0}
-      |@media (max-width:600px){.grid{grid-template-columns:1fr}.methods{columns:1}}""".stripMargin
+  val css: String = Asset.text("dashboard.css")
 
   // Hover: crosshair + values on line charts, nearest hour on the merit-order cloud, text on bars
-  val js: String =
-    """const tip=document.getElementById('tip'),NS='http://www.w3.org/2000/svg';
-      |const fmt=v=>v.toLocaleString('en-US',{maximumFractionDigits:1});
-      |function place(e){const r=tip.getBoundingClientRect();let x=e.clientX+14,y=e.clientY+14;
-      |if(x+r.width>innerWidth-8)x=e.clientX-r.width-14;if(y+r.height>innerHeight-8)y=e.clientY-r.height-14;
-      |tip.style.left=x+'px';tip.style.top=y+'px'}
-      |function show(node,e){tip.replaceChildren(node);tip.hidden=false;place(e)}
-      |function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
-      |function rows(title,list){const f=document.createDocumentFragment();f.append(el('b',title));const t=el('table');
-      |list.forEach(([c,name,val])=>{const tr=el('tr'),a=el('td'),b=el('td',val);if(c){const i=el('i');i.style.background=c;a.append(i)}
-      |a.append(name);tr.append(a,b);t.append(tr)});f.append(t);return f}
-      |document.querySelectorAll('.chart').forEach(box=>{
-      |const d=JSON.parse(box.querySelector('script').textContent),svg=box.querySelector('svg'),
-      |cross=svg.querySelector('.cross'),dots=svg.querySelector('.dots');
-      |const local=e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse())};
-      |const clear=()=>{cross.style.display='none';dots.replaceChildren();tip.hidden=true};
-      |const dot=(x,y,c)=>{const k=document.createElementNS(NS,'circle');k.setAttribute('cx',x);k.setAttribute('cy',y);k.setAttribute('r',4);k.style.fill=c;dots.append(k)};
-      |svg.addEventListener('mouseleave',clear);
-      |svg.addEventListener('mousemove',e=>{const p=local(e);
-      |if(p.x<d.l-6||p.x>d.l+d.w+6||p.y<d.t-6||p.y>d.t+d.h+6)return clear();
-      |dots.replaceChildren();
-      |if(d.kind==='line'){const n=d.labels.length,i=Math.max(0,Math.min(n-1,Math.round((p.x-d.l)/d.w*(n-1))));
-      |const x=d.l+(n>1?i*d.w/(n-1):0);cross.setAttribute('x1',x);cross.setAttribute('x2',x);cross.style.display='';
-      |const list=[];d.series.forEach(s=>{const v=s.values[i];if(v===null)return;
-      |dot(x,d.t+d.h-(v-d.y0)/(d.y1-d.y0)*d.h,s.color);list.push([s.color,s.name,fmt(v)+' '+d.unit])});
-      |show(rows(d.labels[i],list),e)}
-      |else{let best=-1,bd=Infinity;for(let k=0;k<d.px.length;k++){const dx=d.px[k]-p.x,dy=d.py[k]-p.y,q=dx*dx+dy*dy;if(q<bd){bd=q;best=k}}
-      |if(best<0||bd>225)return clear();dot(d.px[best],d.py[best],d.color);
-      |show(rows(d.labels[best],[[null,d.xName,fmt(d.xs[best])+' '+d.xUnit],[null,'price',fmt(d.ys[best])+' '+d.yUnit]]),e)}})});
-      |document.querySelectorAll('[data-tip]').forEach(b=>{b.addEventListener('mousemove',e=>show(el('span',b.dataset.tip),e));
-      |b.addEventListener('mouseleave',()=>tip.hidden=true)});""".stripMargin
+  val js: String = Asset.text("dashboard.js")
