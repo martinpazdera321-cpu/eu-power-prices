@@ -86,3 +86,18 @@ object BatteryOptimizer:
       }
       .reverse
       .filter(_.action != Action.Idle)
+
+  // What a plan earns at other prices, e.g. a plan made on forecast prices and paid
+  // at the real ones. Same cash flows as `optimize`: buy extra to cover losses,
+  // lose some when selling, pay wear on every MWh sold.
+  def valueAt(actions: List[Action], prices: List[PricePoint], battery: Battery): Double =
+    prices match
+      case first :: second :: _ =>
+        val stepMwh = battery.powerMw * (second.time.getEpochSecond - first.time.getEpochSecond) / 3600.0
+        val eff = battery.oneWayEfficiency
+        actions.zip(prices).map {
+          case (Action.Charge, p)    => -p.eurPerMwh * stepMwh / eff
+          case (Action.Discharge, p) => (p.eurPerMwh * eff - battery.degradationEurPerMwh) * stepMwh
+          case (Action.Idle, _)      => 0.0
+        }.sum
+      case _ => 0.0
