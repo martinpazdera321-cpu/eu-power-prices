@@ -135,20 +135,30 @@ object Report:
       case (m, Right(ps)) => priceLine(m.label, ps)
       case (m, Left(why)) => f"  $m%-13s n/a: $why"
     }
+    val shadow = o.shadow.map {
+      case (m, Right(ps)) => priceLine(m.label, ps) + "   (shadow: logged and scored, not traded)"
+      case (m, Left(why)) => f"  $m%-13s n/a: $why"
+    }
     val real = o.actual.fold("  real prices   not published yet")(ps => priceLine("real prices", ps) + "   (published)")
     val ranking =
       if o.ranking.isEmpty then Nil
       else List("  Recent track (backtest, battery capture): " + o.ranking.map((m, c) => f"$m ${c * 100}%.0f%%").mkString(", ")) ++
         o.followed.map(c => s"  The battery follows ${c.method}: ${c.reason}").toList
     val plan = o.best.flatMap((m, ps) => BatteryOptimizer.optimize(ps, battery).map(m -> _)).fold("  Battery: no forecast to plan on") { (m, p) =>
-      f"  Battery plan on the $m forecast: ${planLine(p.blocks)} -> expected ${p.profitEur}%.2f €" +
-        (if phases(p.blocks).exists(_._4) then "\n    (* = in parts, with short pauses inside the window)" else "")
+      f"  Battery plan on the $m forecast: ${planLine(p.blocks)} -> expected ${p.profitEur}%.2f €"
     }
-    val scores = o.scores.map { sc =>
-      val pct = if sc.possible > 0 then f" (${sc.earned / sc.possible * 100}%.0f%%)" else ""
-      f"    at real prices the ${sc.method} plan earns ${sc.earned}%.2f € of ${sc.possible}%.2f € possible$pct; avg error ${sc.avgError}%.1f €/MWh"
+    (s"== ${o.zone.label} (${o.zone.code}) ==" :: forecasts ++ shadow ++ (real :: ranking) ++ (plan :: atRealPrices(o.scores))).mkString("\n")
+
+  // Each method's plan replayed at the real prices, all on one line:
+  // "naive 153 € 42% err 156" = earned, share of the perfect-foresight profit, avg price error
+  private def atRealPrices(scores: List[DayScore]): List[String] =
+    scores.headOption.toList.map { first =>
+      val parts = scores.map { sc =>
+        val pct = if sc.possible > 0 then f" ${sc.earned / sc.possible * 100}%.0f%%" else ""
+        f"${sc.method} ${sc.earned}%.0f €$pct err ${sc.avgError}%.0f"
+      }
+      f"  At real prices (${first.possible}%.0f € possible): " + parts.mkString(", ")
     }
-    (s"== ${o.zone.label} (${o.zone.code}) ==" :: forecasts ++ (real :: ranking) ++ (plan :: scores)).mkString("\n")
 
   def scoreTable(title: String, summaries: List[ScoreSummary]): String =
     if summaries.isEmpty then s"$title\n  nothing to score yet"
@@ -169,6 +179,8 @@ object Report:
          |  weather        merit-order curve x residual load predicted from the weather forecast issued the day before
          |  ${Lear.Name}           LASSO regression per quarter-hour on past prices + the weather-based fundamentals (the research benchmark)
          |  ${Combine.Mix}            weighted average of naive, weather and lear (weights from each one's error over the previous ${Combine.Window} days)
+         |  ${ProfitMix.Name}     the same blend, weights chosen for battery profit over the previous ${Combine.Window} days (research)
+         |  ${ShapeMix.Name}      the same as mix, but weights from the error on the day's shape, not its level (research)
          |  ${Pipeline.PerfectWeather}  the same curve x the REAL residual load: the ceiling, as if the weather forecast were perfect
          |""".stripMargin
     List(intro, weatherAccuracy(result.weather), scoreTable("Results:", TrackRecord.summarize(result.scores)), risk(Risk.of(result.scores)),
@@ -257,7 +269,8 @@ object Report:
     List(
       s"=== EU power: daily run $stamp (Prague) ===",
       "Data:\n" + data.mkString("\n"),
-      s"Tomorrow, $day:\n" + outlooks.map(outlook(_, battery)).mkString("\n\n"),
+      s"Tomorrow, $day:\n" + outlooks.map(outlook(_, battery)).mkString("\n\n") +
+        "\n\n  * = in parts, with short pauses inside the window. err = avg price error, €/MWh.",
       log,
       logError.fold(scoreTable("Track record (logged forecasts scored against real prices):", track))(e => s"Track record unreadable: $e")
     ).mkString("\n\n")

@@ -9,6 +9,8 @@ enum Method(val label: String):
   case Official extends Method("official")                            // the same curve x the grid operators' forecasts
   case Lear extends Method("lear")                                    // LASSO regression per quarter-hour
   case Mix extends Method("mix")                                      // weighted average of the others
+  case ProfitMix extends Method("mix-profit")                         // the same, weights chosen for battery profit (research)
+  case ShapeMix extends Method("mix-shape")                           // the same, weights from the error on the day's shape (research)
   case PerfectWeather extends Method("fundamental, perfect weather")  // the curve with the REAL residual load (a ceiling, not a method)
 
   override def toString: String = label

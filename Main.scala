@@ -122,7 +122,7 @@ object Main extends IOApp:
           val history = loaded.collect { case (z, Right(slots)) => z -> slots }.toMap
           zones.traverse(z => weatherStore.load(z).map(z -> _)).flatMap { weather =>
             val rows = weather.collect { case (z, Right(r)) => z -> r }.toMap
-            IO.blocking(Pipeline.backtest(history, rows, today(), settings))
+            IO.blocking(Pipeline.backtest(history, rows, today(), settings, research = true))
               .flatMap(result => IO.println(Report.backtest(TestDays, TrainDays, result))).as(ExitCode.Success)
           }
     }

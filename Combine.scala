@@ -36,6 +36,11 @@ object Combine:
     val total = raw.map(_._2).sum
     raw.map((m, w) => m -> w / total).toMap
 
+  // The mix's inputs from all of a day's forecasts. The live run and the backtest both use this,
+  // so they always mix the same methods (they once didn't: the live mix left out LEAR).
+  def inputsOf(forecasts: Iterable[(Method, Either[String, List[PricePoint]])]): Map[Method, List[PricePoint]] =
+    forecasts.collect { case (m, Right(f)) if Inputs.contains(m) => m -> f }.toMap
+
   // Weighted average of the forecasts that are available, slot by slot.
   // Needs at least two methods; weights are rescaled over the methods present.
   def mix(forecasts: Map[Method, List[PricePoint]], weights: Map[Method, Double]): Either[String, List[PricePoint]] =

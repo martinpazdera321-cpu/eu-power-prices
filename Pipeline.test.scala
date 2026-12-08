@@ -127,3 +127,20 @@ class PipelineTest extends munit.FunSuite:
     val r = Pipeline.rank(List(sc(Method.Naive, 60), sc(Method.FromWeather, 70), sc(Pipeline.PerfectWeather, 90)))
     assertEquals(r(Zone.CZ).map(_._1), List(Method.FromWeather, Method.Naive))
   }
+
+  test("the live mix blends the same methods as the backtest, LEAR included") {
+    // Two days of history: naive is available for tomorrow, the weather model is not (no driver)
+    val history = Zone.values.toList.map { z =>
+      z -> List(d.minusDays(1), d).flatMap(dayPrices(_)).map(p => Slot(p.time, Some(p.eurPerMwh), None, None, None, None, None))
+    }.toMap
+    val tomorrow = d.plusDays(1)
+    val lear = dayPrices(tomorrow, shift = 100)
+    val weights = Map(Forecast.Naive -> 0.5, Forecast.FromWeather -> 0.25, Lear.Name -> 0.25)
+    val o = Pipeline.outlook(Zone.CZ, tomorrow, d, history, Map.empty, Map.empty, Main.settings.copy(battery = battery), weights, Right(lear))
+    val live = o.forecasts.toMap.apply(Combine.Mix)
+    val backtest = Combine.mix(Combine.inputsOf(o.forecasts), weights)
+    assertEquals(live, backtest)
+    // naive 2/3 + lear 1/3 (weather is missing, so the weights are rescaled): lear moves the mix up by 100/3
+    val naive = o.forecasts.toMap.apply(Forecast.Naive).toOption.get
+    assertEqualsDouble(live.toOption.get.head.eurPerMwh, naive.head.eurPerMwh + 100.0 / 3, 1e-9)
+  }

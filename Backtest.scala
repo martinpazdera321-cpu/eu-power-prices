@@ -16,14 +16,24 @@ object Backtest:
   // How close the weather model's megawatts were to reality, over the backtest days
   final case class WeatherAccuracy(zone: Zone, hours: Int, avgLoad: Double, load: Double, solar: Double, wind: Double, residual: Double)
 
-  final case class BacktestResult(scores: List[DayScore], weather: List[WeatherAccuracy])
+  final case class BacktestResult(
+      scores: List[DayScore],
+      weather: List[WeatherAccuracy],
+      shapeErrors: Map[Zone, Map[(Method, LocalDate), Double]] = Map.empty // for the shadow mix (ShapeMix.scala)
+  )
 
   // Replays each past day the way the daily run would have seen it:
   //   naive            yesterday's prices
   //   weather          curve x residual load predicted from the day-before weather forecast
   //   perfect weather  curve x the real residual load: the ceiling for this model
   // Curves and weather models are only ever trained on days before the day they predict.
-  def backtest(history: Map[Zone, List[Slot]], weather: Map[Zone, List[WeatherRow]], today: LocalDate, s: Settings): BacktestResult =
+  def backtest(
+      history: Map[Zone, List[Slot]],
+      weather: Map[Zone, List[WeatherRow]],
+      today: LocalDate,
+      s: Settings,
+      research: Boolean = false // also replay the research methods (ProfitMix.scala)
+  ): BacktestResult =
     val models = Pipeline.zones.map(z => z -> WeatherModel(z, history(z), weather.getOrElse(z, Nil))).toMap
     val drivers = Pipeline.zones.map(z => z -> ZoneModel.analyse(z, history, today, s.trainDays, s.testDays).map(_.driver)).toMap
     val days = history(Pipeline.zones.head).map(x => day(x.time)).distinct.filter(_.isBefore(today)).takeRight(s.testDays)
@@ -46,7 +56,7 @@ object Backtest:
       }.toMap
     }.toMap
 
-    val scores = Pipeline.zones.flatMap { zone =>
+    val perZone = Pipeline.zones.map { zone =>
       val perfectLoad = drivers(zone).map(dr => Fundamentals.samples(zone, dr, history).map(x => x.time -> x.driverMw).toMap)
       // Pass 1: each method's forecast for each day, and its score at the real prices
       val replay = days.flatMap { d =>
@@ -71,11 +81,13 @@ object Backtest:
       }
       // Pass 2: the mix, weighted only by the track record of days before the one it forecasts
       val mixed = replay.flatMap { (d, prices, forecasts) =>
-        Combine.mix(forecasts.toMap.filter((m, _) => Combine.Inputs.contains(m)), Combine.weights(base, zone, d)).toOption
+        Combine.mix(Combine.inputsOf(forecasts.map((m, f) => m -> Right(f))), Combine.weights(base, zone, d)).toOption
           .flatMap(TrackRecord.scoreDay(zone, Combine.Mix, d, _, prices, s.battery))
       }
-      base ++ mixed
+      val extra = if research then ProfitMix.scores(zone, replay, s.battery) ++ ShapeMix.scores(zone, replay, s.battery) else Nil
+      (base ++ mixed ++ extra, zone -> ShapeMix.errorsOf(replay))
     }
+    val scores = perZone.flatMap(_._1)
 
     val accuracy = Pipeline.zones.flatMap { zone =>
       val pairs = days.flatMap(d => models(zone).check(d, s.trainDays))
@@ -85,7 +97,7 @@ object Backtest:
           mae(_.load), mae(_.solar), mae(c => c.windOnshore + c.windOffshore), mae(_.residual))
       }
     }
-    BacktestResult(scores, accuracy)
+    BacktestResult(scores, accuracy, perZone.map(_._2).toMap)
 
   // f over every item on all cores; results in the same order as the input
   def parallel[A, B](items: List[A])(f: A => B): List[B] =

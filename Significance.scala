@@ -77,7 +77,9 @@ object Significance:
     Combine.Mix -> Forecast.Naive,
     Combine.Mix -> Forecast.FromWeather,
     Lear.Name -> Forecast.Naive,
-    Lear.Name -> Combine.Mix
+    Lear.Name -> Combine.Mix,
+    ProfitMix.Name -> Combine.Mix, // research: only the backtest has scores for these two
+    ShapeMix.Name -> Combine.Mix
   )
 
   def all(scores: List[DayScore]): List[Comparison] =
@@ -103,6 +105,28 @@ object Significance:
       }
       ("Is the difference real? Diebold-Mariano test on the daily results (p < 0.05 = real, not luck):" :: head :: rows).mkString("\n") +
         "\n  Edge/day > 0 means the first method did better: more € of battery profit, or a smaller price error."
+
+  // Which comparisons the daily report shows (the backtest report always shows all of them)
+  def inDailyReport(better: Method, than: Method): Boolean =
+    // TODO(human)
+    true
+
+  // The daily report's short version: one line per comparison, profit and error side by side
+  def brief(cs: List[Comparison]): String =
+    if cs.isEmpty then "Is the difference real? Not enough days to test."
+    else
+      def cell(c: Comparison) =
+        val unit = if c.measure == Measure.Profit then "€/day" else "€/MWh"
+        val who = if !c.significant then "luck?" else if c.meanEdge > 0 then c.better.label else c.than.label
+        f"${c.measure}%-6s ${f"${c.meanEdge}%+.1f $unit"}%12s p ${c.pValue}%.2f ${who}%-8s"
+      val rows = cs.filter(c => inDailyReport(c.better, c.than))
+        .groupBy(c => (c.zone, c.better, c.than)).toList
+        .sortBy((k, _) => cs.indexWhere(c => (c.zone, c.better, c.than) == k))
+        .map { case ((zone, a, b), pair) =>
+          (f"  ${zone.code}%-6s ${s"$a vs $b"}%-18s " + pair.map(cell).mkString("   ")).stripTrailing
+        }
+      ("Is the difference real? Diebold-Mariano test (p < 0.05 = real; the name says who really is better):" :: rows)
+        .mkString("\n") + "\n  Edge > 0 = the first method did better: more € of profit, or a smaller price error."
 
   // ---- Student's t distribution (needed for the p-value) ----
 

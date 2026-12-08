@@ -27,7 +27,8 @@ final case class Outlook(
     actual: Option[List[PricePoint]],
     scores: List[DayScore],
     ranking: List[(Method, Double)] = Nil, // methods by recent backtest capture, best first (for display)
-    followed: Option[Choice] = None // the method the battery follows, and why (Pipeline.choose)
+    followed: Option[Choice] = None, // the method the battery follows, and why (Pipeline.choose)
+    shadow: List[(Method, Either[String, List[PricePoint]])] = Nil // logged and scored, never traded on
 ):
   // The forecast the battery plans on: the chosen method if it's available today; otherwise
   // the best-ranked available one; without either, the last available of naive -> weather -> official.
@@ -88,7 +89,8 @@ object Pipeline:
             _        <- step(5, "Strategy: battery plans on each zone's best method")
             outlooks  = zones.map { z =>
                           val weights = Combine.weights(recent.scores, z, tomorrow)
-                          outlook(z, tomorrow, today, history, official.toMap, fromWeather, s, weights, lear(z))
+                          val shadow = ShapeMix.weightsFor(recent.shapeErrors.getOrElse(z, Map.empty), tomorrow)
+                          outlook(z, tomorrow, today, history, official.toMap, fromWeather, s, weights, lear(z), shadow)
                             .copy(ranking = ranking.getOrElse(z, Nil), followed = choose(recent.scores, z))
                         }
             _        <- step(6, "Evaluate: logging forecasts, scoring the track record")
@@ -99,7 +101,7 @@ object Pipeline:
             summary   = TrackRecord.summarize(scores)
             text      = Report.daily(now, ingest, published, outlooks, logged, summary, log.left.toOption, s.battery) +
                           "\n\n" + Report.ingestNotes(weatherIn, market) + "\n\n" + Report.market(signals) +
-                          s"\n\nLast $RankDays days. " + Significance.report(Significance.all(recent.scores))
+                          s"\n\nLast $RankDays days. " + Significance.brief(Significance.all(recent.scores))
             _        <- step(7, s"Report: ${s.reportsDir.resolve(s"$today.txt")}")
             _        <- writeReport(s.reportsDir, today, text)
             page     <- Dashboard.write(s.reportsDir, Dashboard.html(Dashboard.build(now, outlooks, recent.scores, history, today, s)))
@@ -138,12 +140,13 @@ object Pipeline:
       weather: Map[Zone, Either[String, Map[Instant, Double]]],
       s: Settings,
       mixWeights: Map[Method, Double] = Map.empty, // from the recent track record; empty = equal weights
-      lear: Either[String, List[PricePoint]] = Left("not computed")
+      lear: Either[String, List[PricePoint]] = Left("not computed"),
+      shadowWeights: Map[Method, Double] = Map.empty // the shape mix's weights; empty = no shadow forecast
   ): Outlook =
     val driver = ZoneModel.analyse(zone, history, today, s.trainDays, s.testDays).map(_.driver)
     val naive = Forecast.naive(zone, d, history)
     val fromWeather = viaDriver(zone, d, driver, weather, history, s.trainDays)
-    val inputs = List(Forecast.Naive -> naive, Forecast.FromWeather -> fromWeather).collect { case (m, Right(f)) => m -> f }.toMap
+    val inputs = Combine.inputsOf(List(Forecast.Naive -> naive, Forecast.FromWeather -> fromWeather, Lear.Name -> lear))
     val forecasts = List(
       Forecast.Naive -> naive,
       Forecast.FromWeather -> fromWeather,
@@ -156,7 +159,8 @@ object Pipeline:
       val prices = real.map(p => p.time -> p.eurPerMwh).toMap
       forecasts.collect { case (m, Right(f)) => TrackRecord.scoreDay(zone, m, d, f, prices, s.battery) }.flatten
     }
-    Outlook(zone, d, forecasts, actual, scores)
+    val shadow = Option.when(shadowWeights.nonEmpty)(ShapeMix.Name -> Combine.mix(inputs, shadowWeights)).toList
+    Outlook(zone, d, forecasts, actual, scores, shadow = shadow)
 
   // Fundamental forecast from per-country residual load (official or weather-based).
   // The regional model needs all four countries; if one is missing, say which.
@@ -204,7 +208,7 @@ object Pipeline:
     else
       val rows = for
         o                        <- outlooks
-        case (method, Right(ps)) <- o.forecasts
+        case (method, Right(ps)) <- o.forecasts ++ o.shadow
         p                        <- ps
       yield Logged(now, o.zone, method, p.time, p.eurPerMwh)
       record.save(rows).map(_.map(_ => true))
